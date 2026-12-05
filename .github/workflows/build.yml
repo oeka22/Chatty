@@ -1,4 +1,3 @@
-```yaml
 name: Chatty APK bauen
 
 on:
@@ -24,4 +23,3 @@ jobs:
         with:
           name: Chatty-APK
           path: app/build/outputs/apk/debug/*.apk
-```
