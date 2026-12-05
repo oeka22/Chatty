@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Chatty" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#7C5CFF</item>
+        <item name="android:colorPrimaryDark">#0E1020</item>
+        <item name="android:colorAccent">#22D3EE</item>
+        <item name="android:windowBackground">#0E1020</item>
+        <item name="android:statusBarColor">#0E1020</item>
+        <item name="android:navigationBarColor">#0E1020</item>
+        <item name="android:textColorPrimary">#F2F3FF</item>
+        <item name="android:textColorSecondary">#A3A8C9</item>
+        <!-- Android 15: klassische Darstellung unter Status- und Navigationsleiste -->
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

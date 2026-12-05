@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Sprechblase mit Klangwelle -->
+    <path android:fillColor="#7C5CFF"
+        android:pathData="M34,32h40a10,10 0,0 1,10 10v20a10,10 0,0 1,-10 10H52l-12,10v-10h-6a10,10 0,0 1,-10 -10V42a10,10 0,0 1,10 -10z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M40,49h4v6h-4zM47,45h4v14h-4zM54,41h4v22h-4zM61,45h4v14h-4zM68,49h4v6h-4z"/>
+</vector>
