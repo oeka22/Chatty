@@ -224,6 +224,37 @@ object LlmClient {
         msgs.put(JSONObject().put("role", "system").put("content", system))
         turns.forEach { msgs.put(JSONObject().put("role", it.role).put("content", it.text)) }
         val body = JSONObject().put("model", p.model).put("messages", msgs).put("stream", true)
+        // Schnellmodus: Denk-Modelle (Gemini, gpt-oss, GPT-5 …) weniger lange "nachdenken" lassen.
+        // Kennt ein Modell den Parameter nicht, wird ohne ihn erneut gefragt und das gemerkt.
+        val efforts: List<String?> = if (!Prefs.fastAnswers) listOf(null) else {
+            val known = effortCache[p.id + p.model]
+            when {
+                known != null -> listOf(known.ifEmpty { null })
+                p.baseUrl.contains("generativelanguage.googleapis.com") -> listOf("none", "low", null)
+                p.baseUrl.contains("api.openai.com") -> listOf("minimal", "low", null)
+                else -> listOf("low", null)
+            }
+        }
+        var lastErr: LlmException? = null
+        for (e in efforts) {
+            body.put("stream", true)
+            if (e != null) body.put("reasoning_effort", e) else body.remove("reasoning_effort")
+            try {
+                val r = sendOpenAi(p, body, cancel, onDelta)
+                effortCache[p.id + p.model] = e ?: ""
+                return r
+            } catch (ex: LlmException) {
+                lastErr = ex
+                if (ex.code == 400 && e != null) continue
+                throw ex
+            }
+        }
+        throw lastErr ?: LlmException(0, "Fehler")
+    }
+
+    private val effortCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun sendOpenAi(p: ProviderProfile, body: JSONObject, cancel: AtomicBoolean, onDelta: (String) -> Unit): String {
         try {
             return streamOpenAiBody(p, body, cancel, onDelta)
         } catch (e: LlmException) {

@@ -65,6 +65,16 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
     private var lastTrigger = 0L
     private var modeSince = 0L
 
+    // Die letzten 2 Sekunden Audio für die zweite Prüfung des Aktivierungsworts
+    private val ring = ShortArray(RATE * 2)
+    private var ringPos = 0
+    private var ringFilled = false
+    // Lautstärke der letzten Sekunde (je 50 ms)
+    private val recentRms = DoubleArray(20)
+    private var rmsPos = 0
+    /** Strengere Spracherkennung (für Nachfragen, wenn z. B. der Fernseher läuft). */
+    @Volatile private var strictCapture = false
+
     fun start() {
         if (running) return
         running = true
@@ -87,7 +97,8 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
     fun idle() = setMode(Mode.IDLE)
 
     /** Startet die Aufnahme einer Frage. timeoutMs = wie lange auf den Sprechbeginn gewartet wird. */
-    fun startCapture(timeoutMs: Int) {
+    fun startCapture(timeoutMs: Int, strict: Boolean = false) {
+        strictCapture = strict
         synchronized(captureBuf) {
             captureBuf.reset()
             captureElapsed = 0; speechMs = 0; silenceMs = 0; speechRun = 0; started = false
@@ -129,6 +140,41 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
         }
     }
 
+    /**
+     * Prüft die letzten 1,6 Sekunden noch einmal mit freier Erkennung (ganzer Wortschatz).
+     * Nur wenn dort ebenfalls etwas wie "chatty" erkannt wird, gilt das Aktivierungswort.
+     */
+    private fun verify(v: Recognizer): Boolean {
+        val len = (RATE * 1.6).toInt()
+        val avail = if (ringFilled) ring.size else ringPos
+        val take = minOf(len, avail)
+        if (take < RATE / 2) return true
+        val arr = ShortArray(take)
+        var src = ringPos - take
+        if (src < 0) src += ring.size
+        for (i in 0 until take) {
+            arr[i] = ring[src]
+            src++
+            if (src >= ring.size) src = 0
+        }
+        return try {
+            v.reset()
+            v.acceptWaveForm(arr, take)
+            val text = JSONObject(v.finalResult).optString("text").lowercase()
+            v.reset()
+            Log.d(TAG, "Prüfung: '$text'")
+            val words = text.split(" ")
+            Prefs.wakeWords.any { w ->
+                val last = w.split(" ").last()
+                val stem = last.take(4)
+                words.any { it == last || (stem.length >= 4 && it.startsWith(stem)) } ||
+                    (last == "chatty" && words.any { it.startsWith("chat") || it.startsWith("shat") || it == "chatting" || it == "chatter" })
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun createRecord(): AudioRecord? {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -136,7 +182,7 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
         return try {
             val r = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, FRAME * 2 * 8)
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, RATE * 2 * 3)
             )
             if (r.state != AudioRecord.STATE_INITIALIZED) {
                 r.release(); null
@@ -158,6 +204,7 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
     private fun loop() {
         var model: Model? = null
         var rec: Recognizer? = null
+        var verifier: Recognizer? = null
         if (WakeModel.isReady(ctx)) {
             try {
                 model = Model(WakeModel.dir(ctx).absolutePath)
@@ -183,6 +230,8 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
                     rec?.close()
                     if (model == null && WakeModel.isReady(ctx)) model = Model(WakeModel.dir(ctx).absolutePath)
                     rec = model?.let { Recognizer(it, RATE.toFloat(), grammar()) }
+                    try { verifier?.close() } catch (_: Exception) {}
+                    verifier = null
                     cb.onEngineReady(rec != null)
                 } catch (e: Exception) {
                     Log.e(TAG, "reload", e)
@@ -233,6 +282,13 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
                 bytes[i * 2 + 1] = (s shr 8 and 0xff).toByte()
             }
             val rms = sqrt(sum / n)
+            for (i in 0 until n) {
+                ring[ringPos] = buf[i]
+                ringPos++
+                if (ringPos >= ring.size) { ringPos = 0; ringFilled = true }
+            }
+            recentRms[rmsPos] = rms
+            rmsPos = (rmsPos + 1) % recentRms.size
 
             val now = SystemClock.elapsedRealtime()
             if (now - lastLevelAt > 70) {
@@ -262,10 +318,25 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
                     val suppressed = mode == Mode.WATCH && watchSuppressed
                     if (hit && (stable >= need || isFinal) && cooldownOk && !suppressed) {
                         stable = 0
-                        lastTrigger = now
                         r.reset()
-                        startCapture(7000)
-                        cb.onWake()
+                        val sens = Prefs.wakeSensitivity
+                        // 1) Lautstärke: bei "niedrig" muss deutlich lauter als die Umgebung gesprochen werden
+                        val peak = recentRms.max()
+                        val loudOk = sens < 2 || peak > maxOf(noiseFloor * 3.5, 900.0)
+                        // 2) Zweite Prüfung mit vollem Wortschatz: Fernseh-Gerede wird dabei nicht zu "chatty"
+                        var verified = true
+                        if (loudOk && Prefs.wakeVerify && sens >= 1 && model != null) {
+                            if (verifier == null) verifier = try { Recognizer(model, RATE.toFloat()) } catch (_: Exception) { null }
+                            verified = verifier?.let { verify(it) } ?: true
+                        }
+                        if (loudOk && verified) {
+                            lastTrigger = now
+                            startCapture(7000)
+                            cb.onWake()
+                        } else {
+                            Log.d(TAG, "Aktivierung verworfen (laut=$loudOk, geprüft=$verified)")
+                            lastTrigger = now - 1000 // kurze Sperre gegen Dauerprüfungen
+                        }
                     } else if (isFinal) {
                         stable = 0
                     }
@@ -278,7 +349,7 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
                     synchronized(captureBuf) {
                         captureBuf.write(bytes, 0, n * 2)
                         captureElapsed += FRAME_MS
-                        val threshold = maxOf(noiseFloor * 2.8, 320.0)
+                        val threshold = if (strictCapture) maxOf(noiseFloor * 4.0, 900.0) else maxOf(noiseFloor * 2.8, 320.0)
                         // Die ersten 200 ms ignorieren (Signalton)
                         if (rms > threshold && captureElapsed > 200) {
                             speechRun++
@@ -322,6 +393,7 @@ class AudioEngine(private val ctx: Context, private val cb: Callback) {
         try { record?.stop() } catch (_: Exception) {}
         record?.release()
         try { rec?.close() } catch (_: Exception) {}
+        try { verifier?.close() } catch (_: Exception) {}
         try { model?.close() } catch (_: Exception) {}
     }
 }

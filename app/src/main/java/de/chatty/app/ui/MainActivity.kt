@@ -353,6 +353,14 @@ class MainActivity : Activity(), Assistant.Listener {
             toast("Text kopiert")
             true
         }
+        if (m.role == "assistant" && !m.provider.isNullOrBlank()) {
+            val box = vertical(this)
+            box.addView(tv, lp(WRAP, WRAP))
+            box.addView(text(m.provider ?: "", 11f, C.MUTED).apply { setPadding(dp(10), dp(2), 0, 0) }, lp(WRAP, WRAP))
+            tv.setOnClickListener { assistant.sayInfo(de.chatty.app.SpeechText.clean(m.text), m.lang ?: "de", "Chatty spricht …") }
+            chatList.addView(box, params)
+            return
+        }
         if (m.role == "assistant") {
             tv.setOnClickListener { assistant.sayInfo(de.chatty.app.SpeechText.clean(m.text), m.lang ?: "de", "Chatty spricht …") }
         }

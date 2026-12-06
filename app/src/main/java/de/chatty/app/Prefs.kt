@@ -45,6 +45,16 @@ object Prefs {
         get() = bool("webAccess", true)
         set(v) = putBool("webAccess", v)
 
+    /** KI soll schnell antworten (weniger "Nachdenken" bei Denk-Modellen). */
+    var fastAnswers: Boolean
+        get() = bool("fastAnswers", true)
+        set(v) = putBool("fastAnswers", v)
+
+    /** Zweite Prüfung des Aktivierungsworts gegen Fehlauslösungen (Fernseher, Gespräche). */
+    var wakeVerify: Boolean
+        get() = bool("wakeVerify", true)
+        set(v) = putBool("wakeVerify", v)
+
     var historyLimit: Int
         get() = int("historyLimit", 20)
         set(v) = putInt("historyLimit", v.coerceIn(2, 100))

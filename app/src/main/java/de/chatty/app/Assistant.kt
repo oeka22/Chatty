@@ -56,7 +56,12 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
     private val worker = Executors.newSingleThreadExecutor()
     private val listeners = mutableListOf<Listener>()
 
-    val speaker: Speaker by lazy { Speaker(ctx).also { it.onIdle = { onSpeechIdle() } } }
+    val speaker: Speaker by lazy {
+        Speaker(ctx).also {
+            it.onIdle = { onSpeechIdle() }
+            it.onSentenceStart = { if (tFirstAudio == 0L && tAsk > 0L) tFirstAudio = SystemClock.elapsedRealtime() }
+        }
+    }
     private var engine: AudioEngine? = null
     private var recognizer: SpeechRecognizer? = null
 
@@ -82,6 +87,13 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
     private var onSpeechDone: (() -> Unit)? = null
     private var lastLang = "de"
     private var followUp = false
+
+    // Zeitmessung (für die Anzeige unter der Antwort)
+    private var tSpeechEnd = 0L
+    private var tRecognized = 0L
+    private var tAsk = 0L
+    @Volatile private var tFirstToken = 0L
+    private var tFirstAudio = 0L
     private var resumeListeningAt = 0L
 
     // ------------------------------------------------------------------
@@ -261,7 +273,7 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
         if (Prefs.sttEngine == "android") {
             startAndroidStt(followUpMode = true)
         } else {
-            engine?.startCapture(secs * 1000)
+            engine?.startCapture(secs * 1000, strict = true)
             setState(State.HEARING, "Noch etwas? Sprich einfach weiter …")
         }
     }
@@ -297,7 +309,8 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
     }
 
     override fun onUtterance(pcm: ByteArray, speechMs: Int) {
-        main.post { transcribe(pcm) }
+        val t = SystemClock.elapsedRealtime()
+        main.post { tSpeechEnd = t; transcribe(pcm) }
     }
 
     override fun onNoSpeech() {
@@ -362,6 +375,7 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
     }
 
     private fun onRecognized(raw: String, lang: String?) {
+        tRecognized = SystemClock.elapsedRealtime()
         val text = stripWake(raw)
         if (text.isBlank()) {
             if (!followUp) speaker.beepError()
@@ -501,6 +515,9 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
             .map { ChatTurn(it.role, it.text) }
 
         speaker.begin()
+        tAsk = SystemClock.elapsedRealtime()
+        tFirstToken = 0L
+        tFirstAudio = 0L
         onSpeechDone = { if (id == requestId) afterAnswerSpoken() }
         var answerLang = lastLang
         var langTagSeen = false
@@ -554,6 +571,7 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
                     try {
                         main.post { if (id == requestId) activeProviderName = p.name }
                         LlmClient.stream(p, system, turns, cancel) { delta ->
+                            if (tFirstToken == 0L) tFirstToken = SystemClock.elapsedRealtime()
                             raw.append(delta)
                             chunker.add(delta)
                             val now = SystemClock.elapsedRealtime()
@@ -603,7 +621,7 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
             main.post {
                 if (id != requestId) return@post
                 if (success && finalText.isNotBlank()) {
-                    conversation.messages.add(Message("assistant", finalText, provider = usedProvider?.name, lang = answerLang))
+                    conversation.messages.add(Message("assistant", finalText, provider = timingInfo(usedProvider?.name), lang = answerLang))
                     ConversationStore.save(ctx, conversation)
                     lastLang = answerLang
                     listeners.toList().forEach { it.onPartialAnswer("") }
@@ -625,6 +643,19 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
                 }
             }
         }
+    }
+
+    /** z. B. "Gemini · Erkennung 0,8 s · KI 1,9 s · Sprechbeginn 2,4 s" */
+    private fun timingInfo(provider: String?): String {
+        fun s(ms: Long) = String.format(Locale.GERMANY, "%.1f s", ms / 1000.0)
+        val parts = mutableListOf<String>()
+        provider?.let { parts.add(it) }
+        val voice = tSpeechEnd > 0 && tRecognized >= tSpeechEnd && tAsk - tRecognized < 2000
+        if (voice) parts.add("Erkennung " + s(tRecognized - tSpeechEnd))
+        if (tFirstToken > tAsk) parts.add("KI " + s(tFirstToken - tAsk))
+        if (tFirstAudio > tAsk) parts.add("Sprechbeginn " + s(tFirstAudio - if (voice) tSpeechEnd else tAsk))
+        tSpeechEnd = 0
+        return parts.joinToString(" · ")
     }
 
     private fun displayable(raw: String): String {

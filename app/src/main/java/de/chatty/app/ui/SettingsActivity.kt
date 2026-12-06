@@ -556,12 +556,13 @@ class SettingsActivity : Activity() {
         }
         c.choiceRow(
             "Empfindlichkeit", null,
-            listOf("0" to "Hoch – reagiert sofort", "1" to "Mittel – empfohlen", "2" to "Niedrig – weniger Fehlauslösungen"),
+            listOf("0" to "Hoch – reagiert sofort, ohne Prüfung", "1" to "Mittel – mit Fernseh-Schutz (empfohlen)", "2" to "Niedrig – mit Fernseh-Schutz, nur bei deutlicher Stimme"),
             Prefs.wakeSensitivity.toString()
         ) { Prefs.wakeSensitivity = it.toInt() }
         c.sliderRow("Nachfragen ohne Aktivierungswort", 0f, 20f, 1f, Prefs.followUpSeconds.toFloat(), { if (it < 1f) "aus" else "${it.toInt()} s" }) {
             Prefs.followUpSeconds = it.toInt()
         }
+        c.switchRow("Fernseh-Schutz", "Prüft das Aktivierungswort ein zweites Mal mit vollem Wortschatz. Verhindert, dass Chatty bei Fernsehen oder Gesprächen anspringt (gilt bei Empfindlichkeit mittel und niedrig).", Prefs.wakeVerify) { Prefs.wakeVerify = it }
         c.switchRow("Unterbrechen", "Während Chatty spricht, „Chatty“ sagen, um sie zu unterbrechen", Prefs.bargeIn) { Prefs.bargeIn = it }
         c.switchRow("Signaltöne", "Kurzer Ton, wenn Chatty zuhört", Prefs.sounds) { Prefs.sounds = it }
         c.buttons("Offline-Modell neu laden" to {
@@ -631,6 +632,7 @@ class SettingsActivity : Activity() {
         val c = card("Persönlichkeit")
         c.editRow("Dein Name", "Damit Chatty dich ansprechen kann", Prefs.userName, "z. B. Özkan") { Prefs.userName = it }
         c.editRow("Wohnort", "Für Wetter und Fragen in der Nähe, z. B. „Köln“ oder „Izmir, Türkei“", Prefs.homeCity, "z. B. Köln") { Prefs.homeCity = it }
+        c.switchRow("Schnelle Antworten", "Die KI denkt kürzer nach und antwortet dadurch deutlich schneller. Ausschalten nur für sehr knifflige Fragen.", Prefs.fastAnswers) { Prefs.fastAnswers = it }
         c.switchRow("Im Internet nachsehen", "Live-Wetter (Open-Meteo), Websuche und Nachrichten – kostenlos, ohne Schlüssel", Prefs.webAccess) { Prefs.webAccess = it }
         c.editRow("Charakter und Verhalten", "Freier Text, z. B. „Sprich mich mit Du an, sei witzig, antworte wie ein Freund.“", Prefs.personality, "", multiline = true) { Prefs.personality = it }
         c.choiceRow(
