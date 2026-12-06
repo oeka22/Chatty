@@ -35,6 +35,16 @@ object Prefs {
         get() = int("answerLength", 1)
         set(v) = putInt("answerLength", v)
 
+    /** Wohnort für Wetter und lokale Fragen. */
+    var homeCity: String
+        get() = str("homeCity", "")
+        set(v) = putStr("homeCity", v.trim())
+
+    /** Darf Chatty im Internet nachsehen (Wetter, Suche, Nachrichten)? */
+    var webAccess: Boolean
+        get() = bool("webAccess", true)
+        set(v) = putBool("webAccess", v)
+
     var historyLimit: Int
         get() = int("historyLimit", 20)
         set(v) = putInt("historyLimit", v.coerceIn(2, 100))
@@ -101,6 +111,10 @@ object Prefs {
     var ttsPitch: Float
         get() = float("ttsPitch", 1.0f)
         set(v) = putFloat("ttsPitch", v)
+
+    /** Gewählte Android-Stimme je Sprache (leer = automatisch die beste). */
+    fun voiceFor(lang: String): String = str("voice_$lang", "")
+    fun setVoiceFor(lang: String, name: String) = putStr("voice_$lang", name)
 
     var ttsCloudProfileId: String
         get() = str("ttsCloudProfileId", "")

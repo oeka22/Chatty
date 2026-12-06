@@ -221,9 +221,62 @@ class Speaker(private val ctx: Context) {
             t.setLanguage(Locale.GERMANY)
         } else {
             missingLanguages.remove(lang)
-            bestVoice(loc)?.let { t.voice = it }
+            val wanted = Prefs.voiceFor(lang)
+            val v = if (wanted.isNotBlank()) voicesFor(lang).firstOrNull { it.name == wanted } else null
+            (v ?: bestVoice(loc))?.let { t.voice = it }
         }
         currentLang = lang
+    }
+
+    /** Alle Stimmen dieses Geräts für eine Sprache (installierte zuerst). */
+    fun voicesFor(lang: String): List<Voice> = try {
+        val loc = localeFor(lang)
+        (tts?.voices ?: emptySet())
+            .filter { it.locale.language == loc.language }
+            .sortedWith(
+                compareBy<Voice> { it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+                    .thenBy { it.isNetworkConnectionRequired }
+                    .thenBy { it.locale.toString() }
+                    .thenBy { it.name }
+            )
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** Lesbarer Name einer Stimme, z. B. „Deutsch (Deutschland) · Stimme deb · offline“. */
+    fun describe(v: Voice): String {
+        val region = v.locale.getDisplayCountry(Locale.GERMANY).ifBlank { v.locale.country }
+        val code = v.name.substringAfter("-x-", v.name).substringBefore("-")
+        val gender = when {
+            v.name.contains("female", true) -> " · weiblich"
+            v.name.contains("male", true) -> " · männlich"
+            else -> ""
+        }
+        val mode = when {
+            v.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) -> "nicht installiert"
+            v.isNetworkConnectionRequired -> "online"
+            else -> "offline"
+        }
+        return "$region · Stimme $code$gender · $mode"
+    }
+
+    /** Spielt eine Hörprobe mit einer bestimmten Stimme ab. */
+    fun preview(voiceName: String, lang: String, text: String) {
+        begin()
+        val t = tts ?: return
+        t.setLanguage(localeFor(lang))
+        voicesFor(lang).firstOrNull { it.name == voiceName }?.let { t.voice = it }
+        currentLang = "" // nächste Ausgabe setzt die gespeicherte Stimme wieder
+        val id = "s$session-${counter++}"
+        texts[id] = text
+        pending++
+        t.speak(text, TextToSpeech.QUEUE_ADD, null, id)
+        end()
+    }
+
+    /** Nach Änderung der Stimmenauswahl aufrufen. */
+    fun resetVoice() {
+        currentLang = ""
     }
 
     private fun bestVoice(loc: Locale): Voice? = try {

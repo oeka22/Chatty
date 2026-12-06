@@ -465,6 +465,15 @@ class SettingsActivity : Activity() {
         c.sliderRow("Tonhöhe", 0.5f, 2.0f, 0.05f, Prefs.ttsPitch, { String.format(Locale.GERMANY, "%.2f", it) }) {
             Prefs.ttsPitch = it; assistant.speaker.applyVoiceSettings()
         }
+        if (Prefs.ttsEngine != "cloud") {
+            c.label("Stimme je Sprache", "Antippen, Stimmen probehören und die schönste übernehmen. Weitere Stimmen (weiblich/männlich) gibt es über „Stimmen installieren“.")
+            val names = listOf("de" to "Deutsch", "en" to "Englisch", "ar" to "Arabisch", "tr" to "Türkisch")
+            names.forEach { (lang, label) ->
+                val cur = Prefs.voiceFor(lang)
+                val curLabel = if (cur.isBlank()) "automatisch" else assistant.speaker.voicesFor(lang).firstOrNull { it.name == cur }?.let { assistant.speaker.describe(it) } ?: "automatisch"
+                c.buttons("$label: $curLabel" to { pickVoice(lang, label) })
+            }
+        }
         c.buttons(
             "▶ Deutsch" to { assistant.sayInfo("Hallo! So klinge ich auf Deutsch. Wie kann ich dir helfen?", "de", "Test") },
             "▶ English" to { assistant.sayInfo("Hi! This is how I sound in English. How can I help you?", "en", "Test") },
@@ -485,6 +494,43 @@ class SettingsActivity : Activity() {
             },
             "Stimmen neu prüfen" to { assistant.speaker.initTts(); main.postDelayed({ build() }, 1500) },
         )
+    }
+
+    private val samples = mapOf(
+        "de" to "Hallo! So klinge ich auf Deutsch. Wie kann ich dir helfen?",
+        "en" to "Hi! This is how I sound in English. How can I help you?",
+        "ar" to "مرحبا! هكذا يبدو صوتي باللغة العربية. كيف يمكنني مساعدتك؟",
+        "tr" to "Merhaba! Türkçe sesim böyle. Sana nasıl yardımcı olabilirim?",
+    )
+
+    private fun pickVoice(lang: String, label: String) {
+        val sp = assistant.speaker
+        val voices = sp.voicesFor(lang)
+        if (voices.isEmpty()) {
+            toast("Für $label ist keine Stimme installiert. Bitte über „Stimmen installieren“ nachladen.")
+            return
+        }
+        val items = listOf("Automatisch (beste Stimme)") + voices.mapIndexed { i, v -> "${i + 1}. ${sp.describe(v)}" }
+        val current = Prefs.voiceFor(lang)
+        var chosen = voices.indexOfFirst { it.name == current } + 1
+        dialog().setTitle("Stimme für $label")
+            .setSingleChoiceItems(items.toTypedArray(), chosen) { _, w ->
+                chosen = w
+                if (w > 0) sp.preview(voices[w - 1].name, lang, samples[lang] ?: "Hallo")
+            }
+            .setPositiveButton("Übernehmen") { _, _ ->
+                Prefs.setVoiceFor(lang, if (chosen <= 0) "" else voices[chosen - 1].name)
+                sp.resetVoice()
+                build()
+            }
+            .setNeutralButton("Stimmen installieren") { _, _ ->
+                try {
+                    startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                } catch (_: Exception) {
+                }
+            }
+            .setNegativeButton("Abbrechen") { _, _ -> sp.resetVoice() }
+            .show()
     }
 
     // ------------------------------------------------------------------
@@ -584,6 +630,8 @@ class SettingsActivity : Activity() {
     private fun sectionPersonality() {
         val c = card("Persönlichkeit")
         c.editRow("Dein Name", "Damit Chatty dich ansprechen kann", Prefs.userName, "z. B. Özkan") { Prefs.userName = it }
+        c.editRow("Wohnort", "Für Wetter und Fragen in der Nähe, z. B. „Köln“ oder „Izmir, Türkei“", Prefs.homeCity, "z. B. Köln") { Prefs.homeCity = it }
+        c.switchRow("Im Internet nachsehen", "Live-Wetter (Open-Meteo), Websuche und Nachrichten – kostenlos, ohne Schlüssel", Prefs.webAccess) { Prefs.webAccess = it }
         c.editRow("Charakter und Verhalten", "Freier Text, z. B. „Sprich mich mit Du an, sei witzig, antworte wie ein Freund.“", Prefs.personality, "", multiline = true) { Prefs.personality = it }
         c.choiceRow(
             "Antwortlänge", null,

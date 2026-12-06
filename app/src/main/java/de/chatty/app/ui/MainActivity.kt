@@ -418,7 +418,7 @@ class MainActivity : Activity(), Assistant.Listener {
         if (msgs.isEmpty()) {
             val hint = text(
                 "Sag „Chatty“ und stelle deine Frage – auf Deutsch, Englisch, Arabisch oder Türkisch.\n\n" +
-                    "Beispiele:\n„Chatty, wie lange kocht ein Ei?“\n„Chatty, stell einen Timer auf 10 Minuten.“\n„Chatty, merk dir, dass ich Kaffee ohne Zucker trinke.“\n„Chatty, Türkçe konuşabilir misin?“",
+                    "Beispiele:\n„Chatty, wie wird das Wetter morgen?“\n„Chatty, was gibt es Neues?“\n„Chatty, stell einen Timer auf 10 Minuten.“\n„Chatty, merk dir, dass ich Kaffee ohne Zucker trinke.“\n„Chatty, Türkçe konuşabilir misin?“",
                 15f, C.MUTED
             )
             hint.setPadding(dp(8), dp(8), dp(8), dp(8))

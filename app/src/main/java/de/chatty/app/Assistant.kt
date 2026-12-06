@@ -505,6 +505,7 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
         var answerLang = lastLang
         var langTagSeen = false
         val actions = mutableListOf<JSONObject>()
+        val lookups = mutableListOf<JSONObject>()
         val raw = StringBuilder()
         var lastPartialPost = 0L
 
@@ -529,7 +530,8 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
                     }
                 } else if (d.startsWith("{")) {
                     try {
-                        actions.add(JSONObject(d))
+                        val o = JSONObject(d)
+                        if (o.optString("type") in setOf("weather", "search", "news", "read_url")) lookups.add(o) else actions.add(o)
                     } catch (_: Exception) {
                     }
                 }
@@ -540,33 +542,61 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
             var success = false
             var usedProvider: ProviderProfile? = null
             val errors = mutableListOf<String>()
-            for (p in providers) {
-                if (cancel.get()) break
-                try {
-                    main.post { if (id == requestId) activeProviderName = p.name }
-                    LlmClient.stream(p, system, history, cancel) { delta ->
-                        raw.append(delta)
-                        chunker.add(delta)
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastPartialPost > 120) {
-                            lastPartialPost = now
-                            val shown = displayable(raw.toString())
-                            main.post { if (id == requestId) listeners.toList().forEach { it.onPartialAnswer(shown) } }
+            var turns = history
+            var order = providers
+            var round = 0
+            while (true) {
+                lookups.clear()
+                val roundStart = raw.length
+                var ok = false
+                for (p in order) {
+                    if (cancel.get()) break
+                    try {
+                        main.post { if (id == requestId) activeProviderName = p.name }
+                        LlmClient.stream(p, system, turns, cancel) { delta ->
+                            raw.append(delta)
+                            chunker.add(delta)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastPartialPost > 120) {
+                                lastPartialPost = now
+                                val shown = displayable(raw.toString())
+                                main.post { if (id == requestId) listeners.toList().forEach { it.onPartialAnswer(shown) } }
+                            }
+                        }
+                        if (raw.length > roundStart || cancel.get()) {
+                            ok = true; usedProvider = p; break
+                        } else {
+                            errors.add("${p.name}: leere Antwort")
+                        }
+                    } catch (e: LlmException) {
+                        errors.add("${p.name}: " + Http.friendlyError(e.code, e.message ?: ""))
+                        if (raw.length > roundStart) {
+                            ok = true; usedProvider = p; break
                         }
                     }
-                    if (raw.isNotEmpty() || cancel.get()) {
-                        success = true
-                        usedProvider = p
-                        break
-                    } else {
-                        errors.add("${p.name}: leere Antwort")
-                    }
-                } catch (e: LlmException) {
-                    errors.add("${p.name}: " + Http.friendlyError(e.code, e.message ?: ""))
-                    if (raw.isNotEmpty()) {
-                        success = true; usedProvider = p; break
-                    }
                 }
+                if (!ok) break
+                success = true
+                if (lookups.isEmpty() || round >= 2 || cancel.get() || !Prefs.webAccess) break
+
+                // Live-Daten aus dem Internet holen und die KI damit erneut fragen
+                round++
+                main.post { if (id == requestId && state == State.THINKING) setState(State.THINKING, "Schaue im Internet nach …") }
+                val roundText = displayable(raw.substring(roundStart))
+                raw.append("\n")
+                chunker.add("\n")
+                val results = lookups.toList().joinToString("\n\n") { WebTools.run(it, answerLang) }
+                val stamp = SimpleDateFormat("d.M.yyyy HH:mm", Locale.GERMANY).format(Date())
+                turns = turns + ChatTurn("assistant", roundText.ifBlank { "(Ich rufe die aktuellen Daten ab.)" }) +
+                    ChatTurn(
+                        "user",
+                        "[Ergebnis der Internet-Abfrage, Stand $stamp]\n$results\n\n" +
+                            "[Beantworte damit jetzt meine letzte Frage in meiner Sprache, kurz und zum Vorlesen. " +
+                            "Wiederhole nicht, was du schon gesagt hast. Nenne keine URLs." +
+                            (if (round >= 2) " Keine weiteren Abfragen." else "") + "]"
+                    )
+                val up = usedProvider
+                order = if (up != null) listOf(up) + providers.filter { it.id != up.id } else providers
             }
             chunker.finish()
             val finalText = displayable(raw.toString())
@@ -654,7 +684,18 @@ class Assistant(private val ctx: Context) : AudioEngine.Callback {
         sb.appendLine("VORLESEN: Deine Antwort wird laut vorgelesen. Schreibe natürlichen Fließtext ohne Markdown, ohne Aufzählungszeichen, ohne Tabellen, ohne Emojis und ohne URLs. Schreibe Uhrzeiten, Zahlen und Einheiten so, wie man sie ausspricht.")
         sb.appendLine(length)
         sb.appendLine("Die Spracherkennung kann sich verhören. Wenn eine Frage keinen Sinn ergibt, rate die wahrscheinlichste Bedeutung oder frage kurz nach.")
-        sb.appendLine("Du hast keinen Zugriff auf das Internet oder aktuelle Nachrichten. Sag ehrlich, wenn du etwas Aktuelles nicht wissen kannst.")
+        if (Prefs.homeCity.isNotBlank()) sb.appendLine("Der Nutzer wohnt in ${Prefs.homeCity}. Wenn er nach Wetter oder Orten fragt, ohne einen Ort zu nennen, ist dieser Ort gemeint.")
+        if (Prefs.webAccess) {
+            sb.appendLine()
+            sb.appendLine("INTERNET: Du kannst aktuelle Informationen live abrufen. Nutze das immer für Wetter, Nachrichten, Sportergebnisse, Preise, Öffnungszeiten, aktuelle Ereignisse oder Personen in Ämtern und für alles, was sich seit deinem Wissensstand geändert haben könnte. Erfinde niemals aktuelle Daten.")
+            sb.appendLine("Schreibe dafür einen kurzen Satz wie „Moment, ich schaue nach.“ in der Sprache des Nutzers und danach die Abfrage. Du bekommst die Ergebnisse dann und antwortest damit. Verfügbar:")
+            sb.appendLine("[[{\"type\":\"weather\",\"place\":\"Berlin\"}]] aktuelles Wetter und 7-Tage-Vorhersage (place leer lassen = Wohnort des Nutzers).")
+            sb.appendLine("[[{\"type\":\"search\",\"query\":\"…\"}]] Websuche (Suchbegriffe möglichst präzise, gern auf Englisch oder in der Landessprache).")
+            sb.appendLine("[[{\"type\":\"news\",\"query\":\"…\"}]] aktuelle Nachrichten (query leer = Schlagzeilen).")
+            sb.appendLine("[[{\"type\":\"read_url\",\"url\":\"https://…\"}]] eine Webseite aus den Suchergebnissen lesen, wenn die Ausschnitte nicht reichen.")
+        } else {
+            sb.appendLine("Du hast keinen Zugriff auf das Internet oder aktuelle Nachrichten. Sag ehrlich, wenn du etwas Aktuelles nicht wissen kannst.")
+        }
         sb.appendLine()
         sb.appendLine("AKTIONEN: Du kannst auf dem Tablet Aktionen auslösen. Schreibe dafür am Ende deiner Antwort je Aktion einen Befehl im Format [[{json}]]. Verfügbar:")
         sb.appendLine("[[{\"type\":\"timer\",\"seconds\":300,\"label\":\"Pizza\"}]] stellt einen Timer.")
