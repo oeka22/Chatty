@@ -91,8 +91,10 @@ Eine Möglichkeit genügt:
 5. **Öffnen** – fertig. Weiter geht es in der `README.md` unter „Ersteinrichtung auf dem Tablet“.
 
 ## Später: eine neue Version einspielen
-1. Im Repository erneut **Add file → Upload files**, die geänderten Dateien (oder wieder den ganzen Inhalt) hineinziehen → **Commit changes**.
-2. Der Bau startet automatisch (Schritt 6), dann Schritt 7–9 wiederholen.
+Neue Versionen entstehen automatisch: Claude lädt die Änderung hoch, GitHub baut die App, übernimmt die Änderung bei Erfolg und veröffentlicht die neue APK.
+
+1. Auf dem Tablet diesen Link öffnen: https://github.com/oeka22/Chatty/releases/latest/download/Chatty.apk
+2. Die heruntergeladene Datei antippen → **Installieren**.
 3. Die neue Version installiert sich einfach über die alte, Einstellungen und Schlüssel bleiben erhalten.
 
-**Hinweis:** Das Repository enthält die Signaturdatei `app/chatty.jks`. Deshalb das Repository **privat** lassen.
+Du kannst Dateien weiterhin selbst über **Add file → Upload files** hochladen. Auch dann wird automatisch gebaut und veröffentlicht.
