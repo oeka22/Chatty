@@ -1,11 +1,21 @@
 name: Chatty APK bauen
 
+# Ablauf: Pull Request -> bauen -> bei Erfolg automatisch mergen -> main bauen -> Release.
+# Ein Pull Request im Entwurf (Draft) wird nur gebaut, nicht gemergt.
 on:
   push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: chatty-${{ github.ref }}
+  # Veraltete Pull-Request-Baue abbrechen, Veroeffentlichungen nie.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -27,11 +37,50 @@ jobs:
         with:
           name: Chatty-APK
           path: Chatty.apk
+
+  merge:
+    name: Automatisch mergen
+    needs: build
+    # Das Repository ist oeffentlich: Pull Requests aus fremden Forks werden nie automatisch gemergt.
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Mergen
+        # sha: nur genau den Stand mergen, der gebaut wurde
+        run: gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$HEAD_SHA"
+      - name: Veröffentlichung starten
+        # Ein Merge mit GITHUB_TOKEN loest kein push-Ereignis aus, deshalb wird der Bau von main hier gestartet.
+        run: gh workflow run build.yml --repo "$REPO" --ref main
+
+  release:
+    name: Veröffentlichen
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Chatty-APK
       - name: Release veröffentlichen
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           name: Chatty Version ${{ github.run_number }}
           body: |
             Neueste Version von Chatty.
